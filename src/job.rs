@@ -54,6 +54,7 @@ pub struct Config {
     pub buzz: PathBuf,
     pub display_name: Option<String>,
     pub work_root: PathBuf,
+    pub mage_home: Option<PathBuf>,
 }
 
 impl Config {
@@ -63,6 +64,12 @@ impl Config {
         self.mage
             .parent()
             .filter(|dir| dir.is_absolute() && dir.is_dir())
+    }
+
+    /// Where mage reads its ini files: `MAGE_HOME` when set, as mage itself
+    /// does, else its install folder.
+    pub fn ini_dir(&self) -> Option<&Path> {
+        self.mage_home.as_deref().or_else(|| self.mage_dir())
     }
 }
 

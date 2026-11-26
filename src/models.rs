@@ -408,21 +408,31 @@ fn limit_asset_menus(controls: &mut [Value], models: &[Model]) -> bool {
 /// the file is left as it is. Returns whether the file changed.
 pub fn refresh(harness_file: &Path, models_ini: &Path) -> Result<bool, String> {
     let models = read(models_ini)?;
-    let Some(new) = controls(&models) else {
+    if controls(&models).is_none() {
         return Ok(false);
+    }
+    presets::update_composer(harness_file, |composer| apply_to(composer, &models))
+}
+
+/// [`refresh`] on a composer block in memory. Returns whether it changed.
+pub fn refresh_composer(composer: &mut Value, models_ini: &Path) -> Result<bool, String> {
+    Ok(apply_to(composer, &read(models_ini)?))
+}
+
+fn apply_to(composer: &mut Value, models: &[Model]) -> bool {
+    let Some(new) = controls(models) else {
+        return false;
     };
-    presets::update_composer(harness_file, |composer| {
-        let mut changed = false;
-        if composer.get("modes") != Some(&modes()) {
-            composer["modes"] = modes();
-            changed = true;
-        }
-        if let Some(controls) = composer.get_mut("controls").and_then(Value::as_array_mut) {
-            changed |= apply(controls, new);
-            changed |= limit_asset_menus(controls, &models);
-        }
-        changed
-    })
+    let mut changed = false;
+    if composer.get("modes") != Some(&modes()) {
+        composer["modes"] = modes();
+        changed = true;
+    }
+    if let Some(controls) = composer.get_mut("controls").and_then(Value::as_array_mut) {
+        changed |= apply(controls, new);
+        changed |= limit_asset_menus(controls, models);
+    }
+    changed
 }
 
 /// The architecture `models_ini` gives `model`, which mage needs as `--arch`.

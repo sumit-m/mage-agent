@@ -16,6 +16,7 @@ mod models;
 mod presets;
 mod proc;
 mod prompt;
+mod relay_menu;
 mod repo;
 mod strip;
 mod terminal;
@@ -266,6 +267,7 @@ fn config() -> job::Config {
         buzz: env_path("BUZZ_CLI").unwrap_or_else(|| PathBuf::from("buzz")),
         display_name: std::env::var("BUZZ_ACP_DISPLAY_NAME").ok(),
         work_root: std::env::temp_dir().join("mage-agent"),
+        mage_home: env_path("MAGE_HOME"),
     }
 }
 
@@ -318,7 +320,7 @@ fn refresh_panel(config: &job::Config) -> bool {
     };
     // mage found only on PATH (no install folder) has no ini files we can
     // place, so the panel is left as it is rather than read from Buzz's cwd.
-    let Some(mage_dir) = config.mage_dir() else {
+    let Some(mage_dir) = config.ini_dir() else {
         return true;
     };
     let models_ini = mage_dir.join("models.ini");
@@ -369,8 +371,10 @@ fn main() {
     refresh_panel(&config);
     let work_root = config.work_root.clone();
     std::thread::spawn(move || job::sweep_stale(&work_root));
+    let config = Arc::new(config);
+    relay_menu::spawn(config.clone());
     let agent = Arc::new(Agent {
-        config: Arc::new(config),
+        config,
         stdout: Mutex::new(std::io::stdout()),
         pending: Mutex::new(HashMap::new()),
         seen: Mutex::new(Seen::default()),

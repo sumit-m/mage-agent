@@ -155,18 +155,33 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
 /// or empty `presets.ini` means no presets (mage doesn't need one), so the
 /// menu goes away. Returns whether the file changed.
 pub fn refresh(harness_file: &Path, presets_ini: &Path) -> Result<bool, String> {
-    let text = match std::fs::read(presets_ini) {
-        Ok(bytes) => decode(&bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", presets_ini.display())),
-    };
-    update_controls(harness_file, |controls| {
-        let mut control = preset_control(&parse(&text));
-        if let Some(control) = &mut control {
-            without_unknown_sets(control, controls);
-        }
-        replace_preset(controls, control)
-    })
+    let text = read(presets_ini)?;
+    update_controls(harness_file, |controls| apply_text(controls, &text))
+}
+
+/// [`refresh`] on a composer block in memory. Returns whether it changed.
+pub fn refresh_composer(composer: &mut Value, presets_ini: &Path) -> Result<bool, String> {
+    let text = read(presets_ini)?;
+    Ok(composer
+        .get_mut("controls")
+        .and_then(Value::as_array_mut)
+        .is_some_and(|controls| apply_text(controls, &text)))
+}
+
+fn read(presets_ini: &Path) -> Result<String, String> {
+    match std::fs::read(presets_ini) {
+        Ok(bytes) => Ok(decode(&bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{}: {e}", presets_ini.display())),
+    }
+}
+
+fn apply_text(controls: &mut Vec<Value>, text: &str) -> bool {
+    let mut control = preset_control(&parse(text));
+    if let Some(control) = &mut control {
+        without_unknown_sets(control, controls);
+    }
+    replace_preset(controls, control)
 }
 
 /// Buzz rejects the whole panel when a preset sets a control it lacks (no

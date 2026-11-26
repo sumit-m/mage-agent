@@ -116,9 +116,32 @@ add it to the channels it should serve.
 |---|---|
 | `MAGE_CLI` | `mage.exe` next to `mage-agent.exe`, else `mage` on `PATH` |
 | `BUZZ_CLI` | `buzz` on `PATH` (Buzz puts its sidecars there) |
+| `MAGE_HOME` | where mage keeps `config.ini` and its ini files; also where mage-agent reads them |
+| `MAGE_AGENT_PUBLISH_MENU` | `1`; `0` stops publishing the panel to the relay |
 
 Buzz supplies `BUZZ_RELAY_URL`, `BUZZ_PRIVATE_KEY`, the Git credential helper and
 the commit identity. `mage.exe` runs without the Buzz keys in its environment.
+
+## The panel on the relay
+
+When it runs as an agent, mage-agent also publishes its panel to the relay, for
+clients that can't read Buzz Desktop's `custom_harnesses` folder (the web
+client). The event:
+
+- kind `30078` (NIP-78 application data), signed with the agent's own key
+  through `buzz raw publish`, so each agent identity has one current panel;
+- tags `["d", "buzz-composer"]`, `["harness", "mage"]` and an `alt` text;
+- content `{"v": 1, "harness": "mage", "label": "Mage", "composer": {…}}`,
+  where `composer` is the block `install.ps1` writes into `mage.json`, built
+  from `models.ini`, `presets.ini` (in `MAGE_HOME` when set) and
+  `mage assets --json`, minus the `refresh` commands only Desktop can run.
+
+It is rebuilt every 30 seconds (assets every 15 minutes) and published again only when it
+changes. A client reads it with
+`{"kinds": [30078], "authors": [<agent pubkey>], "#d": ["buzz-composer"]}`
+and sends requests the same way the Desktop panel does: the prompt as the text
+and the settings in the hidden `["buzz-composer", "mage", json]` tag.
+`MAGE_AGENT_PUBLISH_MENU=0` turns publishing off.
 
 ## How it talks to Buzz
 
