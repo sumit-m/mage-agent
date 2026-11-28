@@ -23,6 +23,25 @@ impl Request {
     }
 }
 
+/// The mage commands chat may run: the work ones. Sign-in stays with whoever
+/// runs the server, and `whoami` would put the account's email in chat. The
+/// command must come first, so no flag can move another one into its place.
+const ALLOWED: [&str; 13] = [
+    "generate",
+    "gen",
+    "models",
+    "jobs",
+    "history",
+    "status",
+    "queue",
+    "cancel",
+    "characters",
+    "references",
+    "assets",
+    "version",
+    "help",
+];
+
 pub const USAGE: &str = "Usage: `@mage <mage command and flags> [--repo [<repo>:]<path>]`\n\
 e.g. `@mage gen a red fox --aspect landscape --repo assets/` — every mage flag except `--output` is passed through.";
 
@@ -64,6 +83,13 @@ pub fn parse_request(
     };
     if request.args.is_empty() {
         return Err(USAGE.into());
+    }
+    if !ALLOWED.contains(&request.subcommand()) {
+        return Err(format!(
+            "`{}` isn't available from chat; use one of {}.",
+            request.subcommand(),
+            ALLOWED.join(", ")
+        ));
     }
     if request.repo.is_some() && !request.produces_images() {
         return Err(format!(
@@ -227,6 +253,16 @@ mod tests {
 
     fn parse(content: &str) -> Result<Request, String> {
         parse_request(content, &[], Some("mage"))
+    }
+
+    #[test]
+    fn chat_runs_only_work_commands() {
+        for refused in ["login", "logout", "whoami", "account", "__worker", "--json whoami"] {
+            assert!(parse(&format!("@mage {refused}")).is_err(), "{refused}");
+        }
+        for allowed in ["gen a fox", "jobs", "edit --src x.png make it red"] {
+            assert!(parse(&format!("@mage {allowed}")).is_ok(), "{allowed}");
+        }
     }
 
     #[test]
