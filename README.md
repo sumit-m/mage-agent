@@ -154,6 +154,12 @@ mid-job) it answers `cancelled` at once and lets the job finish and post. While 
 prompt is open it sends a `keepalive` session update every 5 minutes, so a job
 waiting in mage's queue doesn't trip buzz-acp's idle timeout.
 
+Every command a turn runs (the mage CLI, `buzz`, `git`) is reported as an
+ACP tool call: its command line and stdin, then its output and exit code, each
+cut at 16 KB. buzz-acp passes them to the owner, encrypted, and the web app's
+Activity tab shows them. Commands outside a turn (the panel refresh) aren't
+reported.
+
 The prompt layout is written for models, not as an API: if Buzz changes it,
 `src/prompt.rs` and its tests are the place to update.
 
