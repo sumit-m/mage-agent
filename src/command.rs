@@ -43,7 +43,8 @@ const ALLOWED: [&str; 13] = [
 ];
 
 pub const USAGE: &str = "Usage: `@mage <mage command and flags> [--repo [<repo>:]<path>]`\n\
-e.g. `@mage gen a red fox --aspect landscape --repo assets/` — every mage flag except `--output` is passed through.";
+e.g. `@mage gen a red fox --aspect landscape --repo assets/` — every mage flag except `--output` is passed through. \
+`--repo folder:<name>:<path>` saves to a Folder bound to the channel instead.";
 
 pub fn parse_request(
     content: &str,
