@@ -22,9 +22,8 @@ commit the image and its `.json` sidecar to a repository bound to the channel.
   are `@image2`, `@image3`… in the prompt. A request with its own `--image` keeps
   it instead. An older `edit --src` message still works; it becomes
   `generate --image`.
-- `<repo>` may be `<owner-hex>/<repo>`. A repo bound to the request's channel is
-  used as is; one named that way from elsewhere (a DM) is used only when the
-  requester owns it or is a member of the channel it's bound to.
+- Only repositories and Folders bound to the request's channel are used, by id,
+  name or `<owner-hex>/<repo>`. A DM has none; a solo channel has its own.
 - `--image <repo>:<path>` takes the file from the default branch of a repository
   bound to the channel (by id or name). Drive paths such as `C:\…` stay local.
 - `--repo <path>` uses the channel's only bound repository; `--repo <repo>:<path>`
