@@ -1,13 +1,19 @@
 # Builds the Linux x86_64 release a Buzz server installs (buzz-agents
-# server/vps: it takes the latest release), in the repository's layout.
-# Every push to the default branch builds one, and so does a server-<date>
-# tag (buzz-agents server/release.sh tags every repo).
+# server/vps: it takes the latest release): target/release/mage-agent, and
+# the mage CLI from sumit-m/mage-cli in mage-cli/ (its target/release/mage,
+# models.ini, presets.ini), so a server needs this repository alone. Every
+# push to the default branch builds one, and so does a server-<date> tag
+# (buzz-agents server/release.sh) or a new mage-cli (its release workflow
+# dispatches cli-release here).
 name: Release
 
 on:
   push:
     branches: [master]
     tags: ["server-*"]
+  repository_dispatch:
+    types: [cli-release]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -23,11 +29,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: sumit-m/mage-cli
+          path: mage-cli
+          # A private mage-cli needs RELEASE_TOKEN (read access to it).
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo build --release --locked
+      - run: cargo build --release --locked
+        working-directory: mage-cli
       - name: Package
         run: |
-          tar -czf mage-agent-linux-x86_64.tar.gz target/release/mage-agent
+          tar -czf mage-agent-linux-x86_64.tar.gz target/release/mage-agent \
+            mage-cli/target/release/mage mage-cli/models.ini mage-cli/presets.ini
           sha256sum mage-agent-linux-x86_64.tar.gz > SHA256SUMS
       - name: Publish
         env:
@@ -36,7 +51,8 @@ jobs:
         run: |
           # A branch push is tagged here; a pushed server-* tag is used as it is.
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then tag="$GITHUB_REF_NAME"; else tag="server-$(date -u +%Y.%m.%d-%H%M)-${GITHUB_SHA::7}"; fi
-          gh release create "$tag" mage-agent-linux-x86_64.tar.gz SHA256SUMS --target "$GITHUB_SHA" --title "$tag" --notes "Linux x86_64 build of $GITHUB_SHA."
+          cli="$(git -C mage-cli rev-parse --short HEAD)"
+          gh release create "$tag" mage-agent-linux-x86_64.tar.gz SHA256SUMS --target "$GITHUB_SHA" --title "$tag" --notes "Linux x86_64 build of $GITHUB_SHA, with sumit-m/mage-cli $cli."
           # The newest 10 releases stay.
           gh release list --limit 100 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[10:][] | .tagName' |
             xargs -r -n1 gh release delete --yes --cleanup-tag
