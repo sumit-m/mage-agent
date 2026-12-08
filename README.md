@@ -10,13 +10,14 @@ commit the image and its `.json` sidecar to a repository bound to the channel.
 @mage gen a red fox --repo site:img/hero.jpg
 @mage gen make the sky purple             (with an image attached to the message)
 @mage gen the fox from @image1 on @image2  (with two images attached)
-@mage gen add a hat --image C:\pics\cat.png
 @mage gen make it night --image site:img/hero.jpg --repo site:img/
 @mage jobs
 ```
 
 - Every mage command and flag passes through unchanged, except `--output`, which
-  mage-agent sets to a temp directory.
+  mage-agent sets to a temp directory. `--image` takes only `<repo>:<path>`: a
+  local path or URL is refused, since the agent can read every Folder of every
+  channel it is in. Attach other files to the message.
 - Every image attached to the message goes to mage as `--image`, in order (mage
   0.7 folded `edit` into `generate --image`): the first is the primary, the rest
   are `@image2`, `@image3`… in the prompt. A request with its own `--image` keeps
@@ -25,7 +26,7 @@ commit the image and its `.json` sidecar to a repository bound to the channel.
 - Only repositories and Folders bound to the request's channel are used, by id,
   name or `<owner-hex>/<repo>`. A DM has none; a solo channel has its own.
 - `--image <repo>:<path>` takes the file from the default branch of a repository
-  bound to the channel (by id or name). Drive paths such as `C:\…` stay local.
+  bound to the channel (by id or name).
 - `--repo <path>` uses the channel's only bound repository; `--repo <repo>:<path>`
   picks one by id or name. A path ending in `/`, or without a file extension, is
   a directory that keeps mage's file names; a path with an extension names the

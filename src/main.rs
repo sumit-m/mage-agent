@@ -19,6 +19,7 @@ mod proc;
 mod prompt;
 mod relay_menu;
 mod repo;
+mod result;
 mod strip;
 mod terminal;
 
@@ -43,6 +44,8 @@ struct Agent {
     stdout: Mutex<std::io::Stdout>,
     pending: Mutex<HashMap<String, Pending>>,
     seen: Mutex<Seen>,
+    /// Each session's cost so far, in USD.
+    costs: Mutex<HashMap<String, f64>>,
 }
 
 struct Pending {
@@ -185,12 +188,37 @@ impl Agent {
 
         let agent = self.clone();
         std::thread::spawn(move || {
-            for job in jobs {
-                let _ = job.join();
-            }
+            let costs: Vec<f64> = jobs
+                .into_iter()
+                .filter_map(|job| job.join().ok().flatten())
+                .collect();
             drop(jobs_done);
+            if !costs.is_empty() {
+                agent.report_cost(&session, costs.iter().sum());
+            }
             agent.finish(&session, &answered, &id, "end_turn");
         });
+    }
+
+    /// The session's cost so far, as ACP's `usage_update` carries it; buzz-acp
+    /// records the turn's share (often $0) for the server's dashboard.
+    fn report_cost(&self, session: &str, cost: f64) {
+        let total = {
+            let mut costs = self.costs.lock().unwrap_or_else(|p| p.into_inner());
+            let total = costs.entry(session.to_string()).or_default();
+            *total += cost;
+            *total
+        };
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": { "sessionId": session, "update": {
+                "sessionUpdate": "usage_update",
+                "used": 0,
+                "size": 0,
+                "cost": { "amount": total, "currency": "USD" }
+            } }
+        }));
     }
 
     fn keepalive(&self, session: &str) {
@@ -383,6 +411,7 @@ fn main() {
         stdout: Mutex::new(std::io::stdout()),
         pending: Mutex::new(HashMap::new()),
         seen: Mutex::new(Seen::default()),
+        costs: Mutex::new(HashMap::new()),
     });
 
     for line in std::io::stdin().lock().lines() {

@@ -1,5 +1,7 @@
 //! Turns a chat message into mage CLI arguments plus the Buzz-only `--repo` flag.
 
+use crate::job::is_repo_ref;
+
 #[derive(Debug, PartialEq)]
 pub struct Request {
     pub args: Vec<String>,
@@ -43,8 +45,32 @@ const ALLOWED: [&str; 13] = [
 ];
 
 pub const USAGE: &str = "Usage: `@mage <mage command and flags> [--repo [<repo>:]<path>]`\n\
-e.g. `@mage gen a red fox --aspect landscape --repo assets/` — every mage flag except `--output` is passed through. \
+e.g. `@mage gen a red fox --aspect landscape --repo assets/` — every mage flag except `--output` is passed through; files come as attachments or `<repo>:<path>`. \
 `--repo folder:<name>:<path>` saves to a Folder bound to the channel instead.";
+
+/// Flags whose value names a file. Chat gives a file as an attachment or as
+/// `<repo>:<path>` in a repository bound to the channel, never as a path or
+/// URL: the agent's user can read every Folder of every channel it is in.
+const FILE_FLAGS: [&str; 1] = ["--image"];
+
+fn refuse_paths(args: &[String]) -> Result<(), String> {
+    for (i, arg) in args.iter().enumerate() {
+        for flag in FILE_FLAGS {
+            let value = if arg == flag {
+                args.get(i + 1).map(String::as_str)
+            } else {
+                arg.strip_prefix(flag).and_then(|v| v.strip_prefix('='))
+            };
+            if value.is_some_and(|v| v.starts_with(['/', '\\', '~', '.']) || !is_repo_ref(v)) {
+                return Err(format!(
+                    "`{flag}` takes `<repo>:<path>` from a repository bound to this channel; \
+                     to use another file, attach it to your message."
+                ));
+            }
+        }
+    }
+    Ok(())
+}
 
 pub fn parse_request(
     content: &str,
@@ -85,6 +111,7 @@ pub fn parse_request(
     if request.args.is_empty() {
         return Err(USAGE.into());
     }
+    refuse_paths(&request.args)?;
     if !ALLOWED.contains(&request.subcommand()) {
         return Err(format!(
             "`{}` isn't available from chat; use one of {}.",
@@ -258,10 +285,17 @@ mod tests {
 
     #[test]
     fn chat_runs_only_work_commands() {
-        for refused in ["login", "logout", "whoami", "account", "__worker", "--json whoami"] {
+        for refused in [
+            "login",
+            "logout",
+            "whoami",
+            "account",
+            "__worker",
+            "--json whoami",
+        ] {
             assert!(parse(&format!("@mage {refused}")).is_err(), "{refused}");
         }
-        for allowed in ["gen a fox", "jobs", "edit --src x.png make it red"] {
+        for allowed in ["gen a fox", "jobs", "edit --src art:x.png make it red"] {
             assert!(parse(&format!("@mage {allowed}")).is_ok(), "{allowed}");
         }
     }
@@ -320,23 +354,28 @@ mod tests {
     }
 
     #[test]
-    fn windows_paths_keep_backslashes() {
-        let r = parse(r"@mage edit --src C:\pics\cat.png add a hat").unwrap();
+    fn file_flags_take_only_repo_files() {
+        for refused in [
+            r"@mage edit --src C:\pics\cat.png add a hat",
+            "@mage gen --image /srv/buzz-folders/x/a.png a hat",
+            "@mage gen --image /srv/buzz-folders/localhost:8443/x/a.png a hat",
+            "@mage gen --image=pics/a.png a hat",
+            "@mage gen --image <https://cdn.example/a.png> a hat",
+        ] {
+            assert!(parse(refused).is_err(), "{refused}");
+        }
+        let r = parse("@mage edit --src art:img/cat.png add a hat").unwrap();
         assert_eq!(
             r.args,
-            ["generate", "--image", r"C:\pics\cat.png", "add", "a", "hat"]
+            ["generate", "--image", "art:img/cat.png", "add", "a", "hat"]
         );
-        let r = parse(r#"@mage edit --src "C:\My Pics\cat.png" add a hat"#).unwrap();
-        assert_eq!(r.args[2], r"C:\My Pics\cat.png");
-        let r = parse(r"@mage edit --src='D:\a b\c.png' x").unwrap();
-        assert_eq!(r.args[1], r"--image=D:\a b\c.png");
     }
 
     #[test]
     fn composer_links_become_bare_urls() {
-        let r = parse("@mage edit --src <https://cdn.example/a.png?x=1&y=2> add a hat").unwrap();
+        let r = parse("@mage gen like <https://cdn.example/a.png?x=1&y=2>").unwrap();
         assert_eq!(r.args[2], "https://cdn.example/a.png?x=1&y=2");
-        let r = parse("@mage edit --src [a.png](https://cdn.example/a\\(1\\).png) hat").unwrap();
+        let r = parse("@mage gen like [a.png](https://cdn.example/a\\(1\\).png)").unwrap();
         assert_eq!(r.args[2], "https://cdn.example/a(1).png");
     }
 

@@ -7,12 +7,11 @@ use serde_json::{json, Value};
 
 use crate::prompt::Event;
 use crate::{command, composer, models};
-use crate::{folder, proc, repo, strip, terminal};
+use crate::{folder, proc, repo, result, strip, terminal};
 
 /// Includes time spent waiting in mage's queue; stays under buzz-acp's 2-hour turn cap.
 const MAGE_TIMEOUT: Duration = Duration::from_secs(100 * 60);
 const BUZZ_TIMEOUT: Duration = Duration::from_secs(180);
-const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "gif"];
 /// Far longer than any job (see `MAGE_TIMEOUT`), so a folder this old was
 /// left by an agent stopped mid-job, not one still running elsewhere.
 const STALE_WORK_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -80,7 +79,9 @@ struct Attachment {
     imeta: Value,
 }
 
-pub fn run(config: &Config, event: &Event, reply_to: Option<&str>) {
+/// Runs the request and posts the reply; returns mage's cost in USD, when it
+/// reported one.
+pub fn run(config: &Config, event: &Event, reply_to: Option<&str>) -> Option<f64> {
     let work = config.work_root.join(&event.id[..16.min(event.id.len())]);
     let _ = std::fs::remove_dir_all(&work);
     let message = match std::fs::create_dir_all(work.join("out")) {
@@ -90,13 +91,17 @@ pub fn run(config: &Config, event: &Event, reply_to: Option<&str>) {
             work.display()
         )),
     };
+    let cost = message.cost;
     post(config, event, reply_to, message);
     let _ = std::fs::remove_dir_all(&work);
+    cost
 }
 
 struct Reply {
     content: String,
     files: Vec<PathBuf>,
+    /// mage's cost in USD: $0 in unlimited mode.
+    cost: Option<f64>,
 }
 
 impl Reply {
@@ -104,6 +109,7 @@ impl Reply {
         Reply {
             content,
             files: Vec::new(),
+            cost: None,
         }
     }
 }
@@ -164,6 +170,7 @@ fn handle(config: &Config, event: &Event, work: &Path) -> Reply {
     if request.produces_images() {
         args.push("--output".into());
         args.push(out_dir.to_string_lossy().into_owned());
+        args.push("--json".into());
     }
 
     let mut cmd = proc::command(&config.mage);
@@ -178,7 +185,10 @@ fn handle(config: &Config, event: &Event, work: &Path) -> Reply {
         Err(e) => return Reply::text(format!("Could not start `{}`: {e}", config.mage.display())),
     };
 
-    let printed = without_lines_mentioning(&terminal::clean(&output.combined()), work);
+    let printed = without_lines_mentioning(
+        &result::readable(&terminal::clean(&output.combined())),
+        work,
+    );
     let mut notes = Vec::new();
     if output.timed_out {
         notes.push(format!(
@@ -192,7 +202,9 @@ fn handle(config: &Config, event: &Event, work: &Path) -> Reply {
         ));
     }
 
-    let (images, sidecars) = produced_files(&out_dir);
+    let made = result::parse(&output.stdout).unwrap_or_default();
+    let cost = made.cost;
+    let (images, sidecars) = (made.media, made.sidecars);
     annotate_sidecars(&sidecars, &origin);
     let mut files = attachable(&images, work);
     files.extend(sidecars.iter().cloned());
@@ -211,15 +223,23 @@ fn handle(config: &Config, event: &Event, work: &Path) -> Reply {
         } else {
             content
         };
-        return Reply { content, files };
+        return Reply {
+            content,
+            files,
+            cost,
+        };
     }
 
     // With an image, Buzz Desktop shows its prompt, settings, source and repo
     // location in a sidebar built from the sidecar, so the reply carries only
     // notes (a failed save among them). The commit message, which has no
-    // sidebar, is still built from mage's output.
+    // sidebar, sums up the sidecar.
     if let Some(spec) = request.repo.take() {
-        let message = commit_message(&printed, &event.content);
+        let summary = sidecars
+            .first()
+            .map(|s| result::summary(s))
+            .unwrap_or_default();
+        let message = commit_message(&summary, &event.content);
         let save = Save {
             images: &images,
             sidecars: &sidecars,
@@ -237,6 +257,7 @@ fn handle(config: &Config, event: &Event, work: &Path) -> Reply {
     Reply {
         content: notes.join("\n"),
         files,
+        cost,
     }
 }
 
@@ -449,7 +470,7 @@ fn image_values(args: &[String]) -> Vec<(usize, &'static str, String)> {
 }
 
 /// `<repo>:<path>`, as opposed to a local path such as `C:\pics\a.png`.
-fn is_repo_ref(value: &str) -> bool {
+pub(crate) fn is_repo_ref(value: &str) -> bool {
     let bytes = value.as_bytes();
     let drive_path = bytes.len() >= 2
         && bytes[0].is_ascii_alphabetic()
@@ -514,28 +535,6 @@ fn download(
     } else {
         Err(out.failure_text())
     }
-}
-
-fn produced_files(out_dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let mut images = Vec::new();
-    let mut sidecars = Vec::new();
-    let Ok(entries) = std::fs::read_dir(out_dir) else {
-        return (images, sidecars);
-    };
-    for path in entries.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
-        let ext = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        if ext == "json" {
-            sidecars.push(path);
-        } else if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
-            images.push(path);
-        }
-    }
-    images.sort();
-    sidecars.sort();
-    (images, sidecars)
 }
 
 /// Metadata-free copies for posting; the originals go to the repo untouched.
